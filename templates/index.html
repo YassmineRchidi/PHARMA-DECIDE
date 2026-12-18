@@ -1,58 +1,436 @@
 ﻿<!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="utf-8">
-  <title>PHARMA-DECIDE — Dashboard MCDA & IA</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
-    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
-    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
-    th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: left; }
-    th { background: #0f172a; color: #fff; }
-    .badge-ok { background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
-    .badge-no { background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
-  </style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PHARMA-DECIDE — Smart Supplier Management</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <h1>PHARMA-DECIDE — Décision Fournisseurs Pharmaceutiques (v4)</h1>
-  <div class="kpis">
-    <div class="card"><div>Fournisseurs totaux</div><div class="kpi-val">{{ payload.n_suppliers_total }}</div></div>
-    <div class="card"><div>Admissibles (ELECTRE)</div><div class="kpi-val">{{ payload.n_admissible }}</div></div>
-    <div class="card"><div>Rejetés (Vetos)</div><div class="kpi-val">{{ payload.n_rejected }}</div></div>
-    <div class="card"><div>ML ROC-AUC (GroupKFold)</div><div class="kpi-val">{{ payload.ml_metrics.oof_roc_auc }}</div></div>
-  </div>
-  <form method="get" style="margin-bottom:14px;">
-    <label>Filtrer par product_group :
-      <select name="group" onchange="this.form.submit()">
-        <option value="ALL" {% if selected_group == 'ALL' %}selected{% endif %}>Tous</option>
-        {% for g in payload.product_groups %}
-          <option value="{{ g }}" {% if selected_group == g %}selected{% endif %}>{{ g }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </form>
-  <table>
-    <thead>
-      <tr>
-        <th>ID</th><th>Fournisseur</th><th>Groupe</th><th>ELECTRE</th><th>TOPSIS</th><th>Rang</th><th>TOPSIS ML</th><th>Risque IA</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in rows[:100] %}
-      <tr>
-        <td>{{ r.supplier_id }}</td>
-        <td>{{ r.supplier_name }}</td>
-        <td>{{ r.dominant_product_group }}</td>
-        <td><span class="{{ 'badge-ok' if r.electre_status == 'Admissible' else 'badge-no' }}">{{ r.electre_status }}</span></td>
-        <td>{{ "%.4f"|format(r.topsis_score_static) }}</td>
-        <td>{{ r.rank_static }}</td>
-        <td>{{ "%.4f"|format(r.topsis_score_ml) }}</td>
-        <td>{{ "%.3f"|format(r.risk_pred_ml_mean) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<div class="shell" id="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-ico">💊</div>
+      <div>
+        <strong>PHARMA-DECIDE</strong>
+        <small>Smart Supplier MCDA</small>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-btn active" type="button" onclick="switchTab('dashboard', this)">Dashboard</button>
+      <button class="nav-btn" type="button" onclick="switchTab('simulator', this)">Simulateur AHP</button>
+      <button class="nav-btn" type="button" onclick="switchTab('shortlist', this)">
+        <span>Sélection / Dual</span>
+        <span class="nav-pill" id="shortCount">0</span>
+      </button>
+      <button class="nav-btn" type="button" onclick="switchTab('audit', this)">Audit &amp; SHA-256</button>
+    </nav>
+
+    <div class="trust-badge">
+      <strong>🛡️ Confiance • v4</strong>
+      <div>{{ payload.manifest.filename }}</div>
+      <div>SHA: {{ payload.manifest.sha256[:16] }}…</div>
+      <div>{{ payload.ml_metrics.cv_scheme }}</div>
+    </div>
+
+    <div class="user-footer">
+      <div class="avatar">YR</div>
+      <div>
+        <strong>Pharma</strong>
+        
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <form class="topbar" method="get">
+      <div class="topbar-group">
+        <button class="btn" type="button" id="sbToggle">☰</button>
+        <input type="text" name="q" value="{{ filters.q }}" placeholder="Rechercher un fournisseur, ID, pays…" />
+        <button class="btn btn-primary" type="submit">Filtrer</button>
+      </div>
+      <div class="topbar-group">
+        <button class="btn" type="button" id="listToggle">Liste fournisseurs</button>
+        <a class="btn" href="/export.csv?group={{ filters.group }}&amp;status={{ filters.status }}&amp;country={{ filters.country }}&amp;q={{ filters.q }}">Export CSV</a>
+        <span class="btn">18 Déc. 2026</span>
+      </div>
+    </form>
+
+    <section class="hero">
+      <div>
+        <h1>Bonjour Pharma 👋</h1>
+        <p>Pilotez intelligemment vos fournisseurs pharmaceutiques • ELECTRE, TOPSIS &amp; Stress-Test ML</p>
+      </div>
+      <svg class="hero-art" viewBox="0 0 160 80" fill="none" aria-hidden="true">
+        <rect x="10" y="18" width="54" height="46" rx="10" fill="#dbeafe" stroke="#3b82f6" stroke-width="2"/>
+        <rect x="24" y="8" width="26" height="12" rx="4" fill="#0ea5e9"/>
+        <path d="M37 30v22M26 41h22" stroke="#1d4ed8" stroke-width="4" stroke-linecap="round"/>
+        <rect x="82" y="28" width="66" height="24" rx="12" transform="rotate(-18 82 28)" fill="#ede9fe" stroke="#6d28d9" stroke-width="2"/>
+      </svg>
+      <div class="hero-quote">Des décisions éclairées pour une santé durable</div>
+    </section>
+
+    <section class="kpis">
+      <div class="kpi">
+        <div class="kpi-ico" style="background:#ede9fe;color:#5b21b6;">🏅</div>
+        <div><small>Fournisseurs évalués</small><strong>{{ payload.n_suppliers_total }}</strong><span class="kpi-up">{{ rows|length }} filt.</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-ico" style="background:#dcfce7;color:#15803d;">🛡️</div>
+        <div><small>Admissibles ELECTRE</small><strong>{{ payload.n_admissible }}</strong><span class="kpi-up">OK</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-ico" style="background:#dbeafe;color:#1d4ed8;">🚚</div>
+        <div><small>Rejetés (Vetos)</small><strong>{{ payload.n_rejected }}</strong></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-ico" style="background:#fef3c7;color:#b45309;">📈</div>
+        <div><small>ROC-AUC (ML)</small><strong>{{ payload.ml_metrics.oof_roc_auc }}</strong></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-ico" style="background:#d1fae5;color:#047857;">🌿</div>
+        <div><small>Brier Score</small><strong>{{ payload.ml_metrics.oof_brier }}</strong></div>
+      </div>
+    </section>
+
+    <section id="tab-dashboard" class="section active">
+      <div class="row-top">
+        <div class="card">
+          <div class="card-head">
+            <h3>Vue d'ensemble — TOPSIS Statique vs Stress ML</h3>
+            <span class="badge-ok">Top 10</span>
+          </div>
+          <canvas id="lineChart" height="165"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Évaluation Globale</h3>
+            <span class="badge-ok">Très Bon</span>
+          </div>
+          <div class="eval-grid">
+            <div class="donut-wrap">
+              <canvas id="donutChart"></canvas>
+              <div class="donut-txt"><strong id="donutVal">—</strong><span>/100</span></div>
+            </div>
+            <div class="crit-rows" id="avgCrit"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Alertes &amp; Risques</h3>
+            <span class="badge-bad">{{ payload.n_rejected }} vetos</span>
+          </div>
+          <div id="alertsBox"></div>
+        </div>
+      </div>
+
+      <!-- Menu accordéon ouvrable / fermable -->
+      <details class="accordion" id="listAccordion" open>
+        <summary class="accordion-summary">
+          <span>Liste des Fournisseurs ({{ rows|length }} affichés — cliquer pour ouvrir/fermer)</span>
+          <span class="chev">▼</span>
+        </summary>
+        <div class="accordion-body">
+          <form class="filters" method="get">
+            <input type="hidden" name="q" value="{{ filters.q }}" />
+            <select name="group" onchange="this.form.submit()">
+              <option value="ALL" {% if filters.group == 'ALL' %}selected{% endif %}>Tous groupes</option>
+              {% for g in payload.product_groups %}
+                <option value="{{ g }}" {% if filters.group == g %}selected{% endif %}>{{ g }}</option>
+              {% endfor %}
+            </select>
+            <select name="status" onchange="this.form.submit()">
+              <option value="ALL" {% if filters.status == 'ALL' %}selected{% endif %}>Statut ELECTRE</option>
+              <option value="Admissible" {% if filters.status == 'Admissible' %}selected{% endif %}>Admissible</option>
+              <option value="Rejeté" {% if filters.status == 'Rejeté' %}selected{% endif %}>Rejeté</option>
+            </select>
+            <select name="country" onchange="this.form.submit()">
+              <option value="ALL" {% if filters.country == 'ALL' %}selected{% endif %}>Tous pays</option>
+              {% for c in countries %}
+                <option value="{{ c }}" {% if filters.country == c %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+            <select id="sortMode" onchange="renderTable()">
+              <option value="rank">Tri : Rang TOPSIS</option>
+              <option value="ml">Tri : Stress ML</option>
+              <option value="risk">Tri : Risque IA (bas → haut)</option>
+            </select>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sel.</th><th>ID</th><th>Fournisseur</th><th>Pays</th><th>Groupe</th>
+                  <th>ELECTRE</th><th>TOPSIS</th><th>ML</th><th>Risque IA</th><th>Détails</th>
+                </tr>
+              </thead>
+              <tbody id="supTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
+      <div class="row-mid">
+        <div class="card">
+          <div class="card-head"><h3>Matrice Risque IA vs TOPSIS</h3><span class="badge-ok">Dual-Sourcing</span></div>
+          <canvas id="scatterChart" height="195"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 id="detailTitle">Détail du Fournisseur</h3>
+            <span class="badge-ok" id="detailBadge">—</span>
+          </div>
+          <div class="subtabs">
+            <button class="subtab active" type="button" data-sub="eval">Évaluation</button>
+            <button class="subtab" type="button" data-sub="hist">Historique</button>
+            <button class="subtab" type="button" data-sub="risk">Risques</button>
+            <button class="subtab" type="button" data-sub="contract">Contrats</button>
+          </div>
+          <div class="detail-layout">
+            <div class="supplier-card">
+              <strong id="supName">—</strong>
+              <small id="supMeta">—</small>
+              <small id="supExtra" style="margin-top:8px;color:#1e1b4b;font-weight:600;"></small>
+            </div>
+            <div><canvas id="radarChart" height="185"></canvas></div>
+            <div class="crit-rows" id="supScores"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row-bot">
+        <div class="card">
+          <div class="card-head"><h3>Optimisation de la Sélection</h3></div>
+          <p style="margin:0 0 10px;font-size:12px;color:var(--muted);">Filtrer les meilleurs fournisseurs admissibles selon le risque IA max.</p>
+          <div class="opt-form">
+            <div><label for="optMaxRisk">Risque IA max (%)</label><input id="optMaxRisk" type="number" min="0" max="100" value="65" /></div>
+            <div><label for="optCount">Nb fournisseurs</label><input id="optCount" type="number" min="1" max="20" value="3" /></div>
+            <button class="btn btn-primary" type="button" onclick="runOptimization()">Lancer l'analyse →</button>
+          </div>
+          <div id="optResult" style="margin-top:10px;font-size:12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Rapport d'Analyse IA</h3><span class="badge-ok">Analyse terminée</span></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <div style="font-size:11px;color:var(--muted);">AUC GroupKFold</div>
+              <div style="font-size:26px;font-weight:800;color:var(--indigo);">{{ payload.ml_metrics.oof_roc_auc }}</div>
+            </div>
+            <div class="crit-rows" style="flex:1;">
+              <div class="crit-row"><span>Prévision des risques</span><strong>OK</strong></div>
+              <div class="crit-row"><span>Analyse des tendances</span><strong>OK</strong></div>
+              <div class="crit-row"><span>Anti-fuite flags</span><strong>Actif</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ai-box">
+          <div>
+            <strong style="font-size:15px;">✚ Une gestion proactive</strong>
+            <p style="margin:6px 0 0;font-size:12px;opacity:.92;">Pour une chaîne d'approvisionnement pharmaceutique plus sûre et plus durable.</p>
+          </div>
+          <small>Export XLSX : reports/Resultats_MCDA_PHARMA_DECIDE.xlsx</small>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-simulator" class="section">
+      <div class="card">
+        <div class="card-head"><h3>Simulateur AHP (C1–C6)</h3><span class="badge-warn" id="wNorm">Normalisation auto</span></div>
+        <div class="weights-grid">
+          <input id="w0" type="number" step="0.01" min="0" value="0.25" />
+          <input id="w1" type="number" step="0.01" min="0" value="0.25" />
+          <input id="w2" type="number" step="0.01" min="0" value="0.18" />
+          <input id="w3" type="number" step="0.01" min="0" value="0.17" />
+          <input id="w4" type="number" step="0.01" min="0" value="0.10" />
+          <input id="w5" type="number" step="0.01" min="0" value="0.05" />
+        </div>
+        <div style="margin-top:10px;"><button class="btn btn-primary" type="button" onclick="calcSim()">Recalculer TOPSIS</button></div>
+        <div class="table-wrap" style="margin-top:12px;max-height:420px;">
+          <table><thead><tr><th>Rang</th><th>ID</th><th>Fournisseur</th><th>Score Sim.</th><th>TOPSIS Base</th></tr></thead><tbody id="simTbody"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-shortlist" class="section">
+      <div class="card">
+        <div class="card-head"><h3>Sélection Dual-Sourcing</h3><button class="btn" type="button" onclick="clearShort()">Vider</button></div>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Fournisseur</th><th>Groupe</th><th>ELECTRE</th><th>TOPSIS</th><th>Risque IA</th></tr></thead><tbody id="shortTbody"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="tab-audit" class="section">
+      <div class="card">
+        <div class="card-head"><h3>Audit Base v4</h3></div>
+        <p><strong>SHA-256 :</strong> <code>{{ payload.manifest.sha256 }}</code></p>
+        <pre id="sensOut" style="background:#f8fafc;padding:12px;border-radius:12px;overflow:auto;"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script id="rows-data" type="application/json">{{ rows | tojson }}</script>
+<script id="sens-data" type="application/json">{{ payload.sensitivity | tojson }}</script>
+<script>
+const ROWS = JSON.parse(document.getElementById('rows-data').textContent || '[]');
+const SENS = JSON.parse(document.getElementById('sens-data').textContent || '{}');
+const BY_ID = Object.fromEntries(ROWS.map(r => [String(r.supplier_id), r]));
+const KEY = 'pharma_decide_dual_v1';
+let dual = new Set(JSON.parse(localStorage.getItem(KEY) || '[]'));
+let selectedId = ROWS.length ? String(ROWS[0].supplier_id) : null;
+let subMode = 'eval';
+let radarChart = null;
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+  if (name === 'simulator') calcSim();
+  if (name === 'shortlist') renderShort();
+}
+
+document.getElementById('sbToggle').addEventListener('click', () => document.getElementById('shell').classList.toggle('sb-collapsed'));
+document.getElementById('listToggle').addEventListener('click', () => { const a = document.getElementById('listAccordion'); a.open = !a.open; });
+
+document.addEventListener('click', (e) => {
+  const det = e.target.closest('.det-btn');
+  if (det) { selectedId = String(det.dataset.id); renderTable(); renderDetail(); return; }
+  const chk = e.target.closest('.sel-chk');
+  if (chk) { chk.checked ? dual.add(String(chk.dataset.id)) : dual.delete(String(chk.dataset.id)); localStorage.setItem(KEY, JSON.stringify([...dual])); renderShort(); return; }
+  const sub = e.target.closest('.subtab');
+  if (sub) { subMode = sub.dataset.sub; document.querySelectorAll('.subtab').forEach(b => b.classList.toggle('active', b === sub)); renderDetail(); }
+});
+
+function renderTable() {
+  const m = document.getElementById('sortMode')?.value || 'rank';
+  const sorted = [...ROWS].sort((a,b) => m === 'ml' ? Number(b.topsis_score_ml||0)-Number(a.topsis_score_ml||0) : m === 'risk' ? Number(a.risk_pred_ml_mean||0)-Number(b.risk_pred_ml_mean||0) : Number(a.rank_static||999)-Number(b.rank_static||999));
+  document.getElementById('supTbody').innerHTML = sorted.map(r => {
+    const id = String(r.supplier_id);
+    const ok = r.electre_status === 'Admissible';
+    return `<tr class="${id===selectedId?'selected':''}">
+      <td><input type="checkbox" class="sel-chk" data-id="${id}" ${dual.has(id)?'checked':''}/></td>
+      <td>${id}</td><td><strong>${r.supplier_name}</strong></td><td>${r.country||''}</td><td>${r.dominant_product_group||''}</td>
+      <td><span class="${ok?'badge-ok':'badge-bad'}">${r.electre_status}</span></td>
+      <td>${Number(r.topsis_score_static||0).toFixed(4)} (#${r.rank_static})</td>
+      <td>${Number(r.topsis_score_ml||0).toFixed(4)}</td>
+      <td>${(Number(r.risk_pred_ml_mean||0)*100).toFixed(1)}%</td>
+      <td><button class="btn det-btn" type="button" data-id="${id}">Détails</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderDetail() {
+  const r = BY_ID[selectedId];
+  if (!r) return;
+  document.getElementById('detailTitle').textContent = `Détail du Fournisseur : ${r.supplier_name}`;
+  document.getElementById('detailBadge').textContent = r.electre_status;
+  document.getElementById('detailBadge').className = r.electre_status === 'Admissible' ? 'badge-ok' : 'badge-bad';
+  document.getElementById('supName').textContent = r.supplier_name;
+  document.getElementById('supMeta').textContent = `${r.supplier_id} • ${r.country} • ${r.dominant_product_group}`;
+
+  const c1 = Number(r.C1_qualite||0), c2 = Number(r.C2_livraison||0), sec = Math.max(0, 100-Number(r.C3_risque||0));
+  const cap = Math.min(100, (Number(r.C6_capacite||0)/15)*100), riskPct = Number(r.risk_pred_ml_mean||0)*100;
+
+  if (subMode === 'eval') document.getElementById('supExtra').textContent = `Rang #${r.rank_static} → ML #${r.rank_ml}`;
+  if (subMode === 'hist') document.getElementById('supExtra').textContent = `TOPSIS ${Number(r.topsis_score_static||0).toFixed(4)} | ML ${Number(r.topsis_score_ml||0).toFixed(4)}`;
+  if (subMode === 'risk') document.getElementById('supExtra').textContent = r.electre_veto_reason;
+  if (subMode === 'contract') document.getElementById('supExtra').textContent = dual.has(String(r.supplier_id)) ? 'Dans sélection Dual-Sourcing' : 'Hors sélection';
+
+  document.getElementById('supScores').innerHTML = `
+    <div class="crit-row"><span>Qualité</span><strong>${c1.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Livraison</span><strong>${c2.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Sécurité</span><strong>${sec.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Capacité</span><strong>${cap.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Risque IA</span><strong>${riskPct.toFixed(1)}%</strong></div>
+  `;
+
+  if (radarChart) radarChart.destroy();
+  radarChart = new Chart(document.getElementById('radarChart'), {
+    type: 'radar',
+    data: {
+      labels: ['Qualité', 'Livraison', 'Sécurité', 'Capacité', 'TOPSIS x100'],
+      datasets: [{ label: r.supplier_id, data: [c1, c2, sec, cap, Math.min(100, Number(r.topsis_score_static||0)*100)], backgroundColor: 'rgba(79,70,229,.2)', borderColor: '#4f46e5' }]
+    },
+    options: { scales: { r: { min: 0, max: 100 } }, plugins: { legend: { display: false } } }
+  });
+}
+
+function renderCharts() {
+  const top = ROWS.filter(r => r.electre_status === 'Admissible').slice(0, 10);
+  new Chart(document.getElementById('lineChart'), {
+    type: 'line',
+    data: {
+      labels: top.map(r => r.supplier_id),
+      datasets: [
+        { label: 'TOPSIS Statique', data: top.map(r => Number(r.topsis_score_static||0)), borderColor: '#4f46e5', tension: .3 },
+        { label: 'TOPSIS Stress ML', data: top.map(r => Number(r.topsis_score_ml||0)), borderColor: '#0d9488', tension: .3 }
+      ]
+    }
+  });
+  const avgQ = ROWS.length ? ROWS.reduce((a,r)=>a+Number(r.C1_qualite||0),0)/ROWS.length : 0;
+  const avgL = ROWS.length ? ROWS.reduce((a,r)=>a+Number(r.C2_livraison||0),0)/ROWS.length : 0;
+  const avgS = ROWS.length ? ROWS.reduce((a,r)=>a+Math.max(0,100-Number(r.C3_risque||0)),0)/ROWS.length : 0;
+  const g = ((avgQ+avgL+avgS)/3).toFixed(1);
+  document.getElementById('donutVal').textContent = g;
+  document.getElementById('avgCrit').innerHTML = `
+    <div class="crit-row"><span>Qualité</span><strong>${avgQ.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Livraison</span><strong>${avgL.toFixed(1)}%</strong></div>
+    <div class="crit-row"><span>Sécurité</span><strong>${avgS.toFixed(1)}%</strong></div>
+  `;
+  new Chart(document.getElementById('donutChart'), {
+    type: 'doughnut',
+    data: { datasets: [{ data: [Number(g), Math.max(0, 100-Number(g))], backgroundColor: ['#0d9488', '#e2e8f0'], borderWidth: 0 }] },
+    options: { cutout: '74%', plugins: { legend: { display: false } } }
+  });
+  new Chart(document.getElementById('scatterChart'), {
+    type: 'scatter',
+    data: { datasets: [{ data: ROWS.map(r => ({ x: Number(r.risk_pred_ml_mean||0)*100, y: Number(r.topsis_score_static||0) })), backgroundColor: '#0284c7' }] },
+    options: { scales: { x: { min: 0, max: 100, title: { display: true, text: 'Risque IA (%)' } }, y: { min: 0, max: 1, title: { display: true, text: 'TOPSIS' } } }, plugins: { legend: { display: false } } }
+  });
+  const rej = ROWS.filter(r => r.electre_status !== 'Admissible').slice(0, 3);
+  document.getElementById('alertsBox').innerHTML = rej.length
+    ? rej.map(r => `<div class="alert-card"><div><strong>${r.supplier_name}</strong><br/><span style="color:#64748b;">${r.electre_veto_reason}</span></div><span class="badge-bad">Élevé</span></div>`).join('')
+    : '<div class="alert-card"><span>Aucun veto actif</span><span class="badge-ok">OK</span></div>';
+}
+
+function runOptimization() {
+  const maxR = Number(document.getElementById('optMaxRisk').value || 100);
+  const k = Math.max(1, Number(document.getElementById('optCount').value || 3));
+  const picks = ROWS.filter(r => r.electre_status === 'Admissible' && Number(r.risk_pred_ml_mean||0)*100 <= maxR)
+    .sort((a,b) => Number(b.topsis_score_ml||0) - Number(a.topsis_score_ml||0)).slice(0, k);
+  document.getElementById('optResult').innerHTML = picks.length
+    ? picks.map(p => `<span class="badge-ok" style="margin-right:6px;">${p.supplier_id} • ${p.supplier_name}</span>`).join('')
+    : '<span class="badge-warn">Aucun fournisseur sous ce seuil.</span>';
+}
+
+function calcSim() {
+  const raw = [0,1,2,3,4,5].map(i => Math.max(0, Number(document.getElementById('w'+i).value||0)));
+  const sum = raw.reduce((a,b)=>a+b,0) || 1;
+  const w = raw.map(x=>x/sum);
+  document.getElementById('wNorm').textContent = `[${w.map(x=>x.toFixed(2)).join(', ')}]`;
+  const list = ROWS.filter(r => r.electre_status === 'Admissible').map(r => {
+    const c = [Number(r.C1_qualite||0)/100, Number(r.C2_livraison||0)/100, 1-Math.min(1,Number(r.C3_risque||0)/100), 1/(1+Math.max(0,Number(r.C4_prix||0))), 1/(1+Math.max(0,Number(r.C5_transport||0))/10), Math.min(1,Number(r.C6_capacite||0)/15)];
+    return { ...r, sim: c.reduce((acc,v,i)=>acc+v*w[i],0) };
+  }).sort((a,b)=>b.sim-a.sim).slice(0,30);
+  document.getElementById('simTbody').innerHTML = list.map((r,i)=>`<tr><td>${i+1}</td><td>${r.supplier_id}</td><td>${r.supplier_name}</td><td>${r.sim.toFixed(4)}</td><td>${Number(r.topsis_score_static||0).toFixed(4)}</td></tr>`).join('');
+}
+
+function renderShort() {
+  const list = [...dual].map(id=>BY_ID[id]).filter(Boolean);
+  document.getElementById('shortCount').textContent = String(list.length);
+  document.getElementById('shortTbody').innerHTML = list.map(r=>`<tr><td>${r.supplier_id}</td><td>${r.supplier_name}</td><td>${r.dominant_product_group}</td><td>${r.electre_status}</td><td>${Number(r.topsis_score_static||0).toFixed(4)}</td><td>${(Number(r.risk_pred_ml_mean||0)*100).toFixed(1)}%</td></tr>`).join('');
+}
+function clearShort() { dual.clear(); localStorage.setItem(KEY, '[]'); renderTable(); renderShort(); }
+
+document.getElementById('sensOut').textContent = JSON.stringify(SENS, null, 2);
+renderTable(); renderCharts(); renderDetail(); renderShort();
+</script>
 </body>
 </html>
