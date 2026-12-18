@@ -1,0 +1,58 @@
+﻿<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>PHARMA-DECIDE — Dashboard MCDA & IA</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; background: #f8fafc; color: #0f172a; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
+    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: left; }
+    th { background: #0f172a; color: #fff; }
+    .badge-ok { background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .badge-no { background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>PHARMA-DECIDE — Décision Fournisseurs Pharmaceutiques (v4)</h1>
+  <div class="kpis">
+    <div class="card"><div>Fournisseurs totaux</div><div class="kpi-val">{{ payload.n_suppliers_total }}</div></div>
+    <div class="card"><div>Admissibles (ELECTRE)</div><div class="kpi-val">{{ payload.n_admissible }}</div></div>
+    <div class="card"><div>Rejetés (Vetos)</div><div class="kpi-val">{{ payload.n_rejected }}</div></div>
+    <div class="card"><div>ML ROC-AUC (GroupKFold)</div><div class="kpi-val">{{ payload.ml_metrics.oof_roc_auc }}</div></div>
+  </div>
+  <form method="get" style="margin-bottom:14px;">
+    <label>Filtrer par product_group :
+      <select name="group" onchange="this.form.submit()">
+        <option value="ALL" {% if selected_group == 'ALL' %}selected{% endif %}>Tous</option>
+        {% for g in payload.product_groups %}
+          <option value="{{ g }}" {% if selected_group == g %}selected{% endif %}>{{ g }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th><th>Fournisseur</th><th>Groupe</th><th>ELECTRE</th><th>TOPSIS</th><th>Rang</th><th>TOPSIS ML</th><th>Risque IA</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows[:100] %}
+      <tr>
+        <td>{{ r.supplier_id }}</td>
+        <td>{{ r.supplier_name }}</td>
+        <td>{{ r.dominant_product_group }}</td>
+        <td><span class="{{ 'badge-ok' if r.electre_status == 'Admissible' else 'badge-no' }}">{{ r.electre_status }}</span></td>
+        <td>{{ "%.4f"|format(r.topsis_score_static) }}</td>
+        <td>{{ r.rank_static }}</td>
+        <td>{{ "%.4f"|format(r.topsis_score_ml) }}</td>
+        <td>{{ "%.3f"|format(r.risk_pred_ml_mean) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

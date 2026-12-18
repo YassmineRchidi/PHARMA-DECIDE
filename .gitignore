@@ -1,0 +1,8 @@
+﻿__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.xlsx
+!reports/Resultats_MCDA_PHARMA_DECIDE.xlsx
+.DS_Store
+Thumbs.db
